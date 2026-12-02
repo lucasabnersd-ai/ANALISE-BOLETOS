@@ -524,11 +524,33 @@ def main() -> int:
         soltar_vez()
 
 
+def assinatura_itau() -> str:
+    """Detecta uma nova posição ou remessa mesmo quando o painel aguarda SC7/SF1."""
+    raiz = raiz_lucas()
+    pasta = raiz / "ARQUIVOS BOLETOS DDA ITAU"
+    entradas = [p for p in pasta.iterdir() if p.suffix.lower() in {".ret", ".cnab", ".txt", ".csv"}]
+    entradas.extend(bases_genericos() / nome for nome in
+                    ("SE2 - POSIÇÃO DIARIA.xlsx", "FORNECEDORES SA2.xlsx"))
+    resumo = hashlib.sha256(agora().date().isoformat().encode())
+    for p in sorted(entradas):
+        st = p.stat()
+        resumo.update(f"{p.name}|{st.st_size}|{st.st_mtime_ns}\n".encode())
+    return resumo.hexdigest()
+
+
 def passada() -> int:
     pode, motivo, info = situacao()
     estado = ler_estado()
 
+    assinatura = assinatura_itau()
     if not pode:
+        if assinatura != estado.get("assinatura_itau") and not rodada_em_andamento():
+            codigo = rodar_itau()
+            if codigo:
+                registrar(f"Conferência Itaú pendente; nova tentativa na próxima passada ({codigo}).")
+                return codigo
+            estado["assinatura_itau"] = assinatura
+            gravar_estado(estado)
         # Rodada manual: marca como feita para nao voltar a perguntar o dia todo.
         if "manual" in info:
             estado["ultima_ok_inicio"] = info["manual"]
@@ -584,6 +606,7 @@ def passada() -> int:
     ]
     if codigo == 0:
         estado["ultima_ok_inicio"] = inicio.isoformat(timespec="seconds")
+        estado["assinatura_itau"] = assinatura
         estado["ultima_ok_bases"] = info.get("bases")
         estado["ultima_ok_dados"] = info.get("dados")
         estado["falhas"] = {}
