@@ -323,7 +323,7 @@
   /* o maestro da abertura (painel_modelo.html); ausente = segue sem ela */
   function A() { return window.__ABERTURA__ || null; }
 
-  function mostrarLogin(t, ok) {
+  function mostrarLogin(t, ok) { document.documentElement.classList.remove("acesso-confirmado");
     var o = overlay();
     o.style.display = "flex";
     /* recado de ERRO (ou tela limpa) = volta para o formulario; "Entrando..."
@@ -612,6 +612,7 @@
     if (A()) { A().passo("acesso", "feito"); A().passo("carteira", "agora"); }
     try {
       var dados = await baixarCarteira();
+      document.documentElement.classList.add("acesso-confirmado");
       /* com a abertura, quem tira a tela e' ela (portas abrindo) quando a aba
          inicial chegar -- com prazo duro dentro dela; sem ela, some como antes */
       if (A()) A().carteiraEntregue(); else esconderLogin();
