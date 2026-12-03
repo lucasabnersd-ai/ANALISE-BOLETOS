@@ -190,6 +190,61 @@ def achar_avulsas() -> dict[str, Path]:
     return {n: p for n, p in achadas.items() if p}
 
 
+# ---------------------------------------------------------------- DDA DO ITAU (03/12/2026) ---
+# Pedido dele: "AJUSTE O VIGIA/AGENTE PARA IDENTIFICAR QUANDO EU SALVAR OS DOIS ARQUIVOS DO VENCIDOS E A VENCER DO DDA
+# DO ITAU E ATUALIZAR AUTOMATICO E INFORMAR COM A TELA DE AVISO".
+# Ele baixa os 2 Excel do DDA (DDA_ConsultaBoletosRecebidos_DDMMAAAA_HHMMSS*.xlsx) em Downloads, as vezes com " VENCIDOS"
+# / " A VENCER" no fim do nome. A cada passada (10 em 10 min): os de HOJE, parados ha 1 min, vao para a pasta BOLETOS
+# VENCIDOS A VENCER com o nome limpo (o dda_exportado.py so le o nome padrao). DDA novo (assinatura dos arquivos do dia
+# mais recente diferente da ultima rodada boa) = REGRA D: roda o painel na hora, mesmo sem SC7/SF1/SE2 nova.
+import re as _re
+import shutil as _shutil
+
+DOWNLOADS = Path.home() / "Downloads"
+_NOME_DDA = _re.compile(r"^(DDA_ConsultaBoletosRecebidos_(\d{2})(\d{2})(\d{4})_(\d{6}))[^\\/]*\.xlsx$", _re.I)
+
+
+def importar_dda_downloads() -> list[str]:
+    """Copia para BOLETOS VENCIDOS A VENCER os DDA de HOJE salvos em Downloads (so os parados ha 1 min)."""
+    import dda_exportado
+    copiados = []
+    if not DOWNLOADS.is_dir():
+        return copiados
+    hoje = agora().date()
+    for arq in DOWNLOADS.glob("DDA_ConsultaBoletosRecebidos_*.xlsx"):
+        m = _NOME_DDA.match(arq.name)
+        if not m or arq.name.startswith("~$"):
+            continue
+        try:
+            if datetime(int(m[4]), int(m[3]), int(m[2])).date() != hoje:
+                continue
+            st = arq.stat()
+            if time.time() - st.st_mtime < 60:
+                continue                                   # ainda baixando
+            destino = dda_exportado.PASTA / (m[1] + ".xlsx")
+            if destino.is_file() and destino.stat().st_size == st.st_size:
+                continue
+            dda_exportado.PASTA.mkdir(parents=True, exist_ok=True)
+            _shutil.copy2(arq, destino)
+            copiados.append(destino.name)
+        except Exception as e:  # noqa: BLE001 -- arquivo aberto/baixando: tenta na proxima passada
+            registrar(f"DDA: nao consegui copiar {arq.name} agora ({type(e).__name__}); tento na proxima passada")
+    if copiados:
+        registrar("DDA: copiado(s) de Downloads para BOLETOS VENCIDOS A VENCER: " + ", ".join(copiados))
+    return copiados
+
+
+def assinatura_dda() -> tuple[str, list[Path]]:
+    """Assinatura dos DDA do dia mais recente na pasta ('' se nao ha nenhum)."""
+    import dda_exportado
+    arqs = dda_exportado.arquivos_do_dia()
+    h = hashlib.sha256()
+    for a in arqs:
+        st = a.stat()
+        h.update(f"{a.name}|{st.st_size}\n".encode())
+    return (h.hexdigest() if arqs else ""), arqs
+
+
 def situacao() -> tuple[bool, str, dict]:
     """(pode_rodar, motivo, info).
 
@@ -215,6 +270,19 @@ def situacao() -> tuple[bool, str, dict]:
     if faltando:
         return False, "nao achei a base: " + ", ".join(faltando), {}
     avulsas = achar_avulsas()
+
+    # D. (03/12/2026) DDA do Itau novo salvo por ele: roda na hora, com as SC7/SF1/SE2 que houver.
+    try:
+        assin_dda, arqs_dda = assinatura_dda()
+    except Exception:  # noqa: BLE001
+        assin_dda, arqs_dda = "", []
+    if assin_dda and assin_dda != estado.get("ultima_ok_dda"):
+        nome_dia = arqs_dda[0].name.split("_")[2]
+        dia_dda = f"{nome_dia[:2]}/{nome_dia[2:4]}/{nome_dia[4:]}"
+        falhas_d = estado.get("falhas", {}).get(hoje.isoformat(), 0)
+        if falhas_d < TENTATIVAS:
+            return True, f"DDA DO ITAU NOVO salvo ({len(arqs_dda)} arquivo(s) de {dia_dda})", {
+                "bases": {}, "dda": assin_dda, "dda_txt": f"{len(arqs_dda)} arquivo(s) de {dia_dda}"}
 
     datas = {n: datetime.fromtimestamp(p.stat().st_mtime) for n, p in bases.items()}
     datas_avulsas = {n: datetime.fromtimestamp(p.stat().st_mtime) for n, p in avulsas.items()}
@@ -539,6 +607,7 @@ def assinatura_itau() -> str:
 
 
 def passada() -> int:
+    importar_dda_downloads()
     pode, motivo, info = situacao()
     estado = ler_estado()
 
@@ -577,6 +646,11 @@ def passada() -> int:
         return 0
 
     inicio = agora()
+    # o DDA que ESTA rodada le (foto do inicio): DDA salvo durante a rodada fica para a proxima (regra D)
+    try:
+        info.setdefault("dda", assinatura_dda()[0])
+    except Exception:  # noqa: BLE001
+        pass
     estado["ultimo_motivo"] = "rodando"
     estado["rodando_desde"] = inicio.isoformat(timespec="seconds")
     gravar_estado(estado)
@@ -585,7 +659,8 @@ def passada() -> int:
     avisar_na_tela({
         "status": "rodando",
         "titulo": "PAINEL ANÁLISE DE BOLETOS ATUALIZANDO...",
-        "linhas": [["Começou", f"{inicio:%d/%m/%Y às %H:%M}"],
+        "linhas": [["Começou", f"{inicio:%d/%m/%Y às %H:%M}"]]
+                  + ([["DDA ITAÚ", "NOVO: " + info["dda_txt"]]] if info.get("dda_txt") else []) + [
                    ["", "Roda sem janela (Itaú, associação, painel, alertas e publicação)."],
                    ["", "Ao terminar aparece CONCLUÍDO ou ERRO aqui."]],
         "detalhes": str(LOG),
@@ -608,7 +683,13 @@ def passada() -> int:
         estado["ultima_ok_inicio"] = inicio.isoformat(timespec="seconds")
         estado["assinatura_itau"] = assinatura
         estado["ultima_ok_bases"] = info.get("bases")
-        estado["ultima_ok_dados"] = info.get("dados")
+        if info.get("dados"):
+            estado["ultima_ok_dados"] = info.get("dados")
+        try:
+            if info.get("dda") is not None:
+                estado["ultima_ok_dda"] = info["dda"]
+        except Exception:  # noqa: BLE001
+            pass
         estado["falhas"] = {}
         estado["ultimo_motivo"] = "concluido"
         gravar_estado(estado)
@@ -626,7 +707,8 @@ def passada() -> int:
             "titulo": "PAINEL ANÁLISE DE BOLETOS ATUALIZADO",
             "linhas": [
                 ["Atualizado em", f"{agora():%d/%m/%Y às %H:%M} ({dur_txt})"],
-            ] + linhas + [["ITAÚ RET", "importado antes do painel"], ["CONFERÊNCIA", conferencia]],
+            ] + linhas + ([["DDA ITAÚ", "NOVO: " + info["dda_txt"] + " (vencidos e a vencer)"]] if info.get("dda_txt") else [])
+              + [["ITAÚ RET", "importado antes do painel"], ["CONFERÊNCIA", conferencia]],
         })
     else:
         falhas = estado.setdefault("falhas", {})
