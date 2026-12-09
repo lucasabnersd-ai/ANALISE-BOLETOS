@@ -574,6 +574,39 @@ def soltar_vez() -> None:
         pass
 
 
+# 09/12/2026 ("AJUSTE PARA ESSE PAINEL [GESTOR TITULOS] SER SEMPRE O PRIMEIRO A ATUALIZAR COM PRIORIDADE MAXIMA"): enquanto o
+# auto_classificacao.pyw (PAINEIS_REPOS\ACOMPCLASSIFICACAO) atualiza o GESTOR ele deixa VIGIA_PAINEIS\prioridade_gestor.json com o pid
+# dele. Esta passada espera ele terminar (ate 30 min) antes de ler as bases -- passagem preferencial: o GESTOR sobe primeiro e com a
+# maquina livre. Qualquer erro aqui = segue como antes. (O GESTOR le a carga DESTE painel depois, quando ela muda.)
+PRIORIDADE_GESTOR = Path(os.environ.get("USERPROFILE", str(Path.home()))) / "VIGIA_PAINEIS" / "prioridade_gestor.json"
+ESPERA_GESTOR_MAX_S = 30 * 60
+
+
+def gestor_atualizando() -> dict | None:
+    try:
+        s = json.loads(PRIORIDADE_GESTOR.read_text(encoding="utf-8"))
+        if time.time() - float(s.get("desde", 0)) < 90 * 60 and pid_vivo(int(s.get("pid", 0))):
+            return s
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+def esperar_gestor() -> None:
+    s = gestor_atualizando()
+    if not s:
+        return
+    registrar(f"aguardando o GESTOR TITULOS atualizar primeiro (prioridade; atualizando desde {s.get('em', '?')})")
+    t0 = time.time()
+    while time.time() - t0 < ESPERA_GESTOR_MAX_S and gestor_atualizando():
+        time.sleep(15)
+    minutos = int(time.time() - t0) // 60
+    if gestor_atualizando():
+        registrar(f"o GESTOR TITULOS passou de {ESPERA_GESTOR_MAX_S // 60} min -- sigo assim mesmo")
+    else:
+        registrar(f"GESTOR TITULOS terminou -- seguindo (esperei {minutos} min)")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--status", action="store_true", help="so diz o que faria")
@@ -608,6 +641,7 @@ def assinatura_itau() -> str:
 
 def passada() -> int:
     copiados_dda = importar_dda_downloads()
+    esperar_gestor()          # 09/12/2026: o GESTOR TITULOS atualiza primeiro (prioridade); as bases sao olhadas depois dele
     pode, motivo, info = situacao()
     estado = ler_estado()
 
