@@ -607,7 +607,7 @@ def assinatura_itau() -> str:
 
 
 def passada() -> int:
-    importar_dda_downloads()
+    copiados_dda = importar_dda_downloads()
     pode, motivo, info = situacao()
     estado = ler_estado()
 
@@ -639,6 +639,16 @@ def passada() -> int:
     viva = rodada_em_andamento()
     if viva:
         msg = f"outra rodada ja esta em andamento ({viva}); espero ela terminar"
+        # 08/12/2026 ("GERE A NOTIFICACAO PARA INFORMAR QUE IRA ATUALIZAR QUANDO IDENTIFICAR EU SALVAR"): o DDA que ele acabou de salvar
+        if copiados_dda:
+            avisar_na_tela({
+                "status": "rodando",
+                "titulo": "DDA DO ITAÚ IDENTIFICADO",
+                "linhas": [["Salvo em", f"{agora():%d/%m/%Y às %H:%M}"],
+                           ["", f"{len(copiados_dda)} arquivo(s) novo(s): " + ", ".join(copiados_dda) + "."],
+                           ["", "Já tem uma atualização rodando: atualizo o painel de boletos com este DDA assim que ela terminar. Aviso no fim."]],
+                "detalhes": str(LOG),
+            })
         if estado.get("ultimo_motivo") != msg:
             estado["ultimo_motivo"] = msg
             gravar_estado(estado)
@@ -656,15 +666,26 @@ def passada() -> int:
     gravar_estado(estado)
     registrar("DISPARANDO ATUALIZAR_PAINEL.cmd -- " + motivo)
     LOG_RODADAS.mkdir(parents=True, exist_ok=True)
-    avisar_na_tela({
-        "status": "rodando",
-        "titulo": "PAINEL ANÁLISE DE BOLETOS ATUALIZANDO...",
-        "linhas": [["Começou", f"{inicio:%d/%m/%Y às %H:%M}"]]
-                  + ([["DDA ITAÚ", "NOVO: " + info["dda_txt"]]] if info.get("dda_txt") else []) + [
-                   ["", "Roda sem janela (Itaú, associação, painel, alertas e publicação)."],
-                   ["", "Ao terminar aparece CONCLUÍDO ou ERRO aqui."]],
-        "detalhes": str(LOG),
-    })
+    if info.get("dda_txt"):
+        # 08/12/2026 ("GERE A NOTIFICACAO ... QUANDO IDENTIFICAR EU SALVAR, IGUAL ESSES"): o DDA salvo por ele disparou a rodada
+        avisar_na_tela({
+            "status": "rodando",
+            "titulo": "ATUALIZANDO PAINEL DE BOLETOS",
+            "linhas": [["", f"Começou em {inicio:%d/%m/%Y às %H:%M}"],
+                       ["", "DDA DO ITAÚ IDENTIFICADO: " + info["dda_txt"]
+                        + (" (" + ", ".join(copiados_dda) + ")" if copiados_dda else "") + "."],
+                       ["", "Leio os boletos vencidos e a vencer, associo às NFs, atualizo o painel e publico. Aviso no fim."]],
+            "detalhes": str(LOG),
+        })
+    else:
+        avisar_na_tela({
+            "status": "rodando",
+            "titulo": "PAINEL ANÁLISE DE BOLETOS ATUALIZANDO...",
+            "linhas": [["Começou", f"{inicio:%d/%m/%Y às %H:%M}"],
+                       ["", "Roda sem janela (Itaú, associação, painel, alertas e publicação)."],
+                       ["", "Ao terminar aparece CONCLUÍDO ou ERRO aqui."]],
+            "detalhes": str(LOG),
+        })
 
     t0 = time.monotonic()
     codigo = rodar_painel()
